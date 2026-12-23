@@ -17,6 +17,13 @@ namespace TorneoAmigos.Models
         public int? PosPromocionB { get; set; }         // ej: 3 (3ro de B va a promoción)
     }
 
+    /// <summary>Valores posibles de temporadas.formato.</summary>
+    public static class FormatoTemporada
+    {
+        public const string Clasico = "clasico";                    // T1 a T22
+        public const string AperturaClausura = "apertura_clausura"; // T23 en adelante
+    }
+
     public class TemporadaResultado
     {
         public int Id { get; set; }

@@ -595,7 +595,7 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
             List<(string nombre, int divisionId)> equiposNuevos,
             int cantDescensos = 2, int cantAscensos = 2, bool tienePromocion = false,
             int? posPromocionPrimera = null, int? posPromocionB = null,
-            List<int>? equiposC = null)
+            List<int>? equiposC = null, string formato = FormatoTemporada.Clasico)
         {
             using var conn = GetConnection();
             conn.Open();
@@ -621,6 +621,11 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
                     cmd.Parameters.AddWithValue("@PB",  (object?)posPromocionB       ?? DBNull.Value);
                     tempId = Convert.ToInt32(cmd.ExecuteScalar());
                 }
+
+                // Formato Apertura/Clausura: crea los dos torneos (el Apertura queda en juego)
+                int? aperturaId = null;
+                if (formato == FormatoTemporada.AperturaClausura)
+                    aperturaId = CrearTorneosDeTemporada(conn, tx, tempId);
 
                 // Agregar equipos nuevos a la BD
                 foreach (var eq in equiposNuevos)
@@ -650,7 +655,7 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
                 BorrarFixture(conn, tx);
 
                 // Generar fixture
-                GenerarFixture(conn, tx, 1, equiposPrimera);
+                GenerarFixture(conn, tx, 1, equiposPrimera, false, aperturaId);
                 GenerarFixture(conn, tx, 2, equiposB);
                 // Primera C: usar lista pasada o buscar los de división 3
                 if (idsC.Any())
@@ -664,6 +669,54 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
                 tx.Rollback();
                 throw new Exception("Error creando temporada: " + ex.Message);
             }
+        }
+
+        /// <summary>Crea Apertura y Clausura de la temporada y devuelve el id del Apertura (activo).</summary>
+        private int CrearTorneosDeTemporada(NpgsqlConnection conn, NpgsqlTransaction tx, int temporadaId)
+        {
+            using (var cmd = new NpgsqlCommand(
+                "UPDATE temporadas SET formato = @F WHERE id = @T", conn, tx))
+            {
+                cmd.Parameters.AddWithValue("@F", FormatoTemporada.AperturaClausura);
+                cmd.Parameters.AddWithValue("@T", temporadaId);
+                cmd.ExecuteNonQuery();
+            }
+
+            int aperturaId;
+            using (var cmd = new NpgsqlCommand(
+                "INSERT INTO torneos (temporada_id, tipo, nombre, orden, activo) VALUES (@T, 'apertura', 'Apertura', 1, true) RETURNING id", conn, tx))
+            {
+                cmd.Parameters.AddWithValue("@T", temporadaId);
+                aperturaId = Convert.ToInt32(cmd.ExecuteScalar());
+            }
+            using (var cmd = new NpgsqlCommand(
+                "INSERT INTO torneos (temporada_id, tipo, nombre, orden, activo) VALUES (@T, 'clausura', 'Clausura', 2, false)", conn, tx))
+            {
+                cmd.Parameters.AddWithValue("@T", temporadaId);
+                cmd.ExecuteNonQuery();
+            }
+            return aperturaId;
+        }
+
+        /// <summary>
+        /// Id del torneo en juego de la temporada activa, o null si la temporada es clásica
+        /// (o si las tablas nuevas todavía no existen en la base).
+        /// </summary>
+        public int? GetTorneoActivoId()
+        {
+            try
+            {
+                using var conn = GetConnection();
+                conn.Open();
+                using var cmd = new NpgsqlCommand(@"
+                    SELECT id FROM torneos
+                    WHERE activo = true
+                      AND temporada_id = (SELECT id FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY)
+                    ORDER BY orden FETCH FIRST 1 ROW ONLY", conn);
+                var r = cmd.ExecuteScalar();
+                return r == null || r is DBNull ? null : Convert.ToInt32(r);
+            }
+            catch { return null; }
         }
 
         public bool RegenerarFixture()
@@ -723,7 +776,7 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
             new NpgsqlCommand("DELETE FROM fechas", conn, tx).ExecuteNonQuery();
         }
 
-        private void GenerarFixture(NpgsqlConnection conn, NpgsqlTransaction tx, int divisionId, List<int> equipos, bool idaYVuelta = false)
+        private void GenerarFixture(NpgsqlConnection conn, NpgsqlTransaction tx, int divisionId, List<int> equipos, bool idaYVuelta = false, int? torneoId = null)
         {
             if (equipos.Count < 2) return;
 
@@ -737,8 +790,11 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
             for (int f = 1; f <= numFechas; f++)
             {
                 int fechaId;
-                using var cmd = new NpgsqlCommand(
-                    "INSERT INTO fechas (divisionid, numero, nombre, activa, habilitada, temporada_id) VALUES (@D, @N, @Nom, true, false, (SELECT id FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY)) RETURNING id", conn, tx);
+                var sqlFecha = torneoId.HasValue
+                    ? "INSERT INTO fechas (divisionid, numero, nombre, activa, habilitada, temporada_id, torneo_id) VALUES (@D, @N, @Nom, true, false, (SELECT id FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY), @Tor) RETURNING id"
+                    : "INSERT INTO fechas (divisionid, numero, nombre, activa, habilitada, temporada_id) VALUES (@D, @N, @Nom, true, false, (SELECT id FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY)) RETURNING id";
+                using var cmd = new NpgsqlCommand(sqlFecha, conn, tx);
+                if (torneoId.HasValue) cmd.Parameters.AddWithValue("@Tor", torneoId.Value);
                 cmd.Parameters.AddWithValue("@D",   divisionId);
                 cmd.Parameters.AddWithValue("@N",   f);
                 cmd.Parameters.AddWithValue("@Nom", $"Fecha {f}");

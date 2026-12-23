@@ -327,9 +327,12 @@ namespace TorneoAmigos.Data
         }
 
         // ── TABLA DE POSICIONES ─────────────────
-        public List<PosicionViewModel> GetTablaPosiciones(int divisionId)
+        public List<PosicionViewModel> GetTablaPosiciones(int divisionId, int? torneoId = null)
         {
-            var partidos = GetPartidosJugados(divisionId);
+            // En una temporada Apertura/Clausura, Primera muestra por defecto el torneo en juego
+            if (torneoId == null && divisionId == 1)
+                torneoId = _tempRepo?.GetTorneoActivoId();
+            var partidos = GetPartidosJugados(divisionId, torneoId);
             var equipos  = GetEquiposByDivision(divisionId);
 
             // IDs de equipos que tienen al menos un partido en el fixture
@@ -474,8 +477,9 @@ namespace TorneoAmigos.Data
         // ── FIXTURE ────────────────────────────
         public List<GrupoFecha> GetFixture(int divisionId)
         {
-            var partidos = GetTodosLosPartidos(divisionId);
-            var fechas   = GetFechasByDivision(divisionId);
+            int? torneoId = divisionId == 1 ? _tempRepo?.GetTorneoActivoId() : null;
+            var partidos = GetTodosLosPartidos(divisionId, torneoId);
+            var fechas   = GetFechasByDivision(divisionId, torneoId);
             return fechas.Select(f => new GrupoFecha
             {
                 Fecha    = f,
@@ -483,10 +487,10 @@ namespace TorneoAmigos.Data
             }).Where(g => g.Partidos.Any()).ToList();
         }
 
-        public List<Partido> GetTodosLosPartidos(int divisionId)
+        public List<Partido> GetTodosLosPartidos(int divisionId, int? torneoId = null)
         {
             var lista = new List<Partido>();
-            const string sql = @"
+            string sql = @"
                 SELECT p.id, p.fechaid, p.divisionid, p.equipolocalid, p.equipovisitanteid,
                        p.goleslocal, p.golesvisitante, p.jugado, p.fechapartido, p.lugar, p.observaciones,
                        el.nombre, el.colorprincipal, ev.nombre, ev.colorprincipal,
@@ -495,18 +499,21 @@ namespace TorneoAmigos.Data
                 FROM partidos p
                 INNER JOIN equipos el ON p.equipolocalid    = el.id
                 INNER JOIN equipos ev ON p.equipovisitanteid = ev.id
-                WHERE p.divisionid = @D ORDER BY p.fechaid, p.id";
+                WHERE p.divisionid = @D"
+                + (torneoId.HasValue ? " AND p.fechaid IN (SELECT id FROM fechas WHERE torneo_id = @T)" : "")
+                + " ORDER BY p.fechaid, p.id";
             using var conn = GetConnection();
             using var cmd  = new NpgsqlCommand(sql, conn);
             cmd.Parameters.AddWithValue("@D", divisionId);
+            if (torneoId.HasValue) cmd.Parameters.AddWithValue("@T", torneoId.Value);
             conn.Open();
             using var r = cmd.ExecuteReader();
             while (r.Read()) lista.Add(MapPartido(r));
             return lista;
         }
 
-        public List<Partido> GetPartidosJugados(int divisionId) =>
-            GetTodosLosPartidos(divisionId)
+        public List<Partido> GetPartidosJugados(int divisionId, int? torneoId = null) =>
+            GetTodosLosPartidos(divisionId, torneoId)
                 .Where(p => p.Jugado && p.TipoPartido == "regular")
                 .ToList();
 
@@ -534,17 +541,19 @@ namespace TorneoAmigos.Data
         }
 
         // ── FECHAS ─────────────────────────────
-        public List<Fecha> GetFechasByDivision(int divisionId)
+        public List<Fecha> GetFechasByDivision(int divisionId, int? torneoId = null)
         {
             var lista = new List<Fecha>();
-            const string sql = @"SELECT f.id, f.divisionid, f.numero, f.nombre, f.fechainicio, f.fechafin, f.activa, f.habilitada
+            string sql = @"SELECT f.id, f.divisionid, f.numero, f.nombre, f.fechainicio, f.fechafin, f.activa, f.habilitada
                                  FROM fechas f
                                  WHERE f.divisionid = @D
-                                 AND (f.temporada_id IS NULL OR f.temporada_id = (SELECT id FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY))
-                                 ORDER BY f.numero";
+                                 AND (f.temporada_id IS NULL OR f.temporada_id = (SELECT id FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY))"
+                                 + (torneoId.HasValue ? " AND f.torneo_id = @T" : "")
+                                 + " ORDER BY f.numero";
             using var conn = GetConnection();
             using var cmd  = new NpgsqlCommand(sql, conn);
             cmd.Parameters.AddWithValue("@D", divisionId);
+            if (torneoId.HasValue) cmd.Parameters.AddWithValue("@T", torneoId.Value);
             conn.Open();
             using var r = cmd.ExecuteReader();
             while (r.Read()) lista.Add(MapFecha(r));

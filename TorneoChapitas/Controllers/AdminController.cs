@@ -284,8 +284,10 @@ namespace TorneoAmigos.Controllers
             int cantAscensos = 2,
             bool tienePromocion = false,
             int posPromocionPrimera = 8,
-            int posPromocionB = 3)
+            int posPromocionB = 3,
+            string formato = FormatoTemporada.Clasico)
         {
+            if (formato != FormatoTemporada.AperturaClausura) formato = FormatoTemporada.Clasico;
             equiposPrimera ??= new();
             equiposB       ??= new();
             equiposC       ??= new();
@@ -302,7 +304,7 @@ namespace TorneoAmigos.Controllers
                     cantDescensos, cantAscensos, tienePromocion,
                     tienePromocion ? posPromocionPrimera : null,
                     tienePromocion ? posPromocionB : null,
-                    equiposC);
+                    equiposC, formato);
                 TempData["Mensaje"] = "¡Nueva temporada creada con fixture generado!";
                 return RedirectToAction("Index", "Home");
             }

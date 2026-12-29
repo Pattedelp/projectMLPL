@@ -474,6 +474,82 @@ namespace TorneoAmigos.Data
             return ordenada;
         }
 
+        /// <summary>
+        /// Tabla anual de Primera (temporadas Apertura/Clausura): suma los partidos de los dos torneos.
+        /// Desempate: menos goles en contra. Quien ya no esta en Primera (descendio) no figura,
+        /// pero sus partidos si cuentan para los rivales que siguen en la tabla.
+        /// </summary>
+        public List<PosicionViewModel> GetTablaAnual()
+        {
+            var partidos = GetPartidosJugados(1); // partidos de la temporada en curso, ambos torneos
+
+            var equiposPrimera = GetEquiposByDivisionIncluyendoInactivos(1);
+            var idsPrimera = new HashSet<int>(equiposPrimera.Select(e => e.Id));
+
+            // Se acumula sobre todos los que jugaron (incluidos los que bajaron) y recien al final se los saca
+            var jugaron = new HashSet<int>(
+                partidos.SelectMany(p => new[] { p.EquipoLocalId, p.EquipoVisitanteId }).Where(id => id > 0));
+            var todos = equiposPrimera
+                .Concat(GetEquiposByDivisionIncluyendoInactivos(2))
+                .Where(e => jugaron.Contains(e.Id))
+                .GroupBy(e => e.Id).Select(g => g.First())
+                .ToList();
+
+            var tabla = todos.Select(e => new PosicionViewModel
+            {
+                EquipoId       = e.Id,
+                NombreEquipo   = e.Nombre,
+                FlagCode       = e.FlagCode,
+                ColorPrincipal = e.ColorPrincipal
+            }).ToList();
+
+            foreach (var p in partidos)
+            {
+                var loc = tabla.FirstOrDefault(t => t.EquipoId == p.EquipoLocalId);
+                var vis = tabla.FirstOrDefault(t => t.EquipoId == p.EquipoVisitanteId);
+                if (loc == null || vis == null) continue;
+
+                int gl = p.GolesLocal ?? 0;
+                int gv = p.GolesVisitante ?? 0;
+                loc.PartidosJugados++; vis.PartidosJugados++;
+                loc.GolesAFavor += gl; loc.GolesEnContra += gv;
+                vis.GolesAFavor += gv; vis.GolesEnContra += gl;
+
+                if (gl > gv)
+                {
+                    bool ajustado = (gl == 5 && gv == 4);
+                    loc.Puntos += ajustado ? 2 : 3;
+                    vis.Puntos += ajustado ? 1 : 0;
+                    loc.Ganados++; vis.Perdidos++;
+                }
+                else if (gv > gl)
+                {
+                    bool ajustado = (gv == 5 && gl == 4);
+                    vis.Puntos += ajustado ? 2 : 3;
+                    loc.Puntos += ajustado ? 1 : 0;
+                    vis.Ganados++; loc.Perdidos++;
+                }
+            }
+
+            // Quien ya no esta en Primera sale de la tabla anual
+            tabla.RemoveAll(t => !idsPrimera.Contains(t.EquipoId));
+
+            var ordenada = tabla
+                .OrderByDescending(t => t.Puntos)
+                .ThenBy(t => t.GolesEnContra)          // desempate pedido: menos goles en contra
+                .ThenByDescending(t => t.DiferenciaGoles)
+                .ThenByDescending(t => t.GolesAFavor)
+                .ThenBy(t => t.NombreEquipo)
+                .ToList();
+
+            for (int i = 0; i < ordenada.Count; i++)
+            {
+                ordenada[i].Posicion = i + 1;
+                ordenada[i].Zona = i == 0 ? "campeon" : "";
+            }
+            return ordenada;
+        }
+
         // ── FIXTURE ────────────────────────────
         public List<GrupoFecha> GetFixture(int divisionId)
         {

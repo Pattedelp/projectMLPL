@@ -16,7 +16,11 @@
 </div>
 
 <nav class="section-nav">
-    <a asp-controller="@controller" asp-action="Posiciones" class="active">Posiciones</a>
+    <a asp-controller="@controller" asp-action="Posiciones" class="active">Posiciones@(esPrimera && ViewBag.NombreTorneo != null ? " · " + (string)ViewBag.NombreTorneo : "")</a>
+    @if (esPrimera && ViewBag.HayAnual == true)
+    {
+        <a asp-controller="PrimeraDivision" asp-action="Anual">Tabla anual</a>
+    }
     <a asp-controller="@controller" asp-action="Fixture">Fixture</a>
     <a asp-controller="@controller" asp-action="Equipos">Equipos</a>
 </nav>

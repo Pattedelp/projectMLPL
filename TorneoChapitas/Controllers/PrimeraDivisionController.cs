@@ -7,16 +7,38 @@ namespace TorneoAmigos.Controllers
     public class PrimeraDivisionController : Controller
     {
         private readonly TorneoRepository _repo;
+        private readonly TemporadaRepository _tempRepo;
         private const int DIV = 1;
-        public PrimeraDivisionController(TorneoRepository repo) => _repo = repo;
+        public PrimeraDivisionController(TorneoRepository repo, TemporadaRepository tempRepo)
+        {
+            _repo = repo;
+            _tempRepo = tempRepo;
+        }
 
         public IActionResult Index() => RedirectToAction("Posiciones");
 
-        public IActionResult Posiciones() => View(new DivisionViewModel
+        public IActionResult Posiciones()
         {
-            Division = _repo.GetDivisionById(DIV),
-            TablaPosiciones = _repo.GetTablaPosiciones(DIV)
-        });
+            ViewBag.HayAnual = _tempRepo.GetFormatoTemporadaActiva() == FormatoTemporada.AperturaClausura;
+            ViewBag.NombreTorneo = _tempRepo.GetTorneoActivo()?.Nombre;
+            return View(new DivisionViewModel
+            {
+                Division = _repo.GetDivisionById(DIV),
+                TablaPosiciones = _repo.GetTablaPosiciones(DIV)
+            });
+        }
+
+        // Tabla anual: solo existe en temporadas Apertura/Clausura
+        public IActionResult Anual()
+        {
+            if (_tempRepo.GetFormatoTemporadaActiva() != FormatoTemporada.AperturaClausura)
+                return RedirectToAction("Posiciones");
+            return View(new DivisionViewModel
+            {
+                Division = _repo.GetDivisionById(DIV),
+                TablaPosiciones = _repo.GetTablaAnual()
+            });
+        }
 
         public IActionResult Fixture() => View(new DivisionViewModel
         {

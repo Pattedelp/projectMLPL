@@ -24,6 +24,19 @@
     <div class="admin-section">
         <h2 class="admin-section-title">📅 Temporada Activa: @Model.TemporadaActiva.Nombre</h2>
 
+        @if (ViewBag.TorneoActivo == null && (ViewBag.FormatoTemporada as string) == "apertura_clausura")
+        {
+            <div style="background:var(--color-bg2);border:1px solid var(--color-gold);border-radius:12px;padding:20px;margin-bottom:16px;">
+                <h3 style="font-family:var(--font-heading);font-size:13px;letter-spacing:2px;color:var(--color-gold);text-transform:uppercase;margin-bottom:6px;">
+                    🏆 Cuadrangular
+                </h3>
+                <p style="color:var(--color-muted);font-size:12px;margin-bottom:12px;">
+                    Con los dos torneos cerrados y la final de la Copa jugada, armá el cuadro con los cuatro campeones.
+                </p>
+                <a asp-action="ConfigurarCuadrangular" class="btn-primary" style="display:inline-block;">Configurar cuadrangular</a>
+            </div>
+        }
+
         @if (ViewBag.TorneoActivo != null)
         {
             var torneoActivo = (TorneoAmigos.Models.Torneo)ViewBag.TorneoActivo;

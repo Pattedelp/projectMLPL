@@ -429,6 +429,56 @@ namespace TorneoAmigos.Controllers
             catch (Exception ex) { return Json(new { ok = false, msg = ex.Message }); }
         }
 
+        // ── CUADRANGULAR ────────────────────────────────
+        private (CuadrangularPlan? plan, string? error) ArmarPlanCuadrangular(int temporadaId)
+        {
+            var (ap, cl) = _tempRepo.GetCampeonesTorneos(temporadaId);
+            int copa = _tempRepo.GetCampeonCopaArgentina(temporadaId);
+            var anualIds = _repo.GetTablaAnual().Select(t => t.EquipoId).ToList();
+            return CuadrangularPlanner.Armar(ap, copa, cl, anualIds);
+        }
+
+        [HttpGet]
+        public IActionResult ConfigurarCuadrangular()
+        {
+            ViewBag.ActivePage = "admin";
+            var temporada = _tempRepo.GetTemporadaActiva();
+            if (temporada == null) return RedirectToAction("Index");
+
+            ViewBag.Formato = _tempRepo.GetFormatoTemporadaActiva();
+            ViewBag.TorneosListos = _tempRepo.AmbosTorneosFinalizados(temporada.Id);
+            ViewBag.YaSorteado = _tempRepo.ExisteCuadrangular(temporada.Id);
+
+            var (plan, error) = ArmarPlanCuadrangular(temporada.Id);
+            ViewBag.Error = error;
+            ViewBag.Plan = plan;
+            ViewBag.Nombres = plan == null
+                ? new Dictionary<int, string>()
+                : _tempRepo.GetNombresEquipos(new[] { plan.Apertura, plan.Copa, plan.Clausura, plan.Anual, plan.FinalLocal, plan.FinalVisitante }
+                    .Concat(plan.Semis.SelectMany(s => new[] { s.Local, s.Visitante })));
+            return View();
+        }
+
+        [HttpPost]
+        public IActionResult SortearCuadrangular()
+        {
+            var temporada = _tempRepo.GetTemporadaActiva();
+            if (temporada == null) return Json(new { ok = false, msg = "No hay temporada activa" });
+            if (_tempRepo.GetFormatoTemporadaActiva() != FormatoTemporada.AperturaClausura)
+                return Json(new { ok = false, msg = "Esta temporada no tiene formato Apertura y Clausura." });
+            if (!_tempRepo.AmbosTorneosFinalizados(temporada.Id))
+                return Json(new { ok = false, msg = "Primero hay que cerrar el Apertura y el Clausura." });
+
+            var (plan, error) = ArmarPlanCuadrangular(temporada.Id);
+            if (plan == null) return Json(new { ok = false, msg = error });
+            try
+            {
+                _tempRepo.SortearCuadrangular(temporada.Id, plan);
+                return Json(new { ok = true });
+            }
+            catch (Exception ex) { return Json(new { ok = false, msg = ex.Message }); }
+        }
+
         // ── SUPERCOPA ───────────────────────────────────
         [HttpGet]
         public IActionResult ConfigurarSupercopa()

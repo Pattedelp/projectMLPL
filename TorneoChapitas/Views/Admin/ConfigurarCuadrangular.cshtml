@@ -1,0 +1,94 @@
+@using TorneoAmigos.Data
+@{
+    ViewBag.Title = "Configurar Cuadrangular";
+    ViewBag.ActivePage = "admin";
+    var plan = ViewBag.Plan as CuadrangularPlan;
+    var nombres = (ViewBag.Nombres as Dictionary<int, string>) ?? new Dictionary<int, string>();
+    string error = ViewBag.Error as string ?? "";
+    bool torneosListos = ViewBag.TorneosListos == true;
+    bool yaSorteado = ViewBag.YaSorteado == true;
+    bool formatoNuevo = (ViewBag.Formato as string) == "apertura_clausura";
+    Func<int, string> nom = id => id > 0 && nombres.ContainsKey(id) ? nombres[id] : "Por definir";
+}
+
+<div class="page-hero">
+    <div class="page-hero-icon">🏆</div>
+    <div class="page-hero-text">
+        <h1>Cuadrangular</h1>
+        <p>Configurar clasificados</p>
+    </div>
+</div>
+
+<a asp-action="Index" style="display:inline-flex;align-items:center;gap:6px;color:var(--color-muted);font-size:13px;margin-bottom:24px;">
+    ← Volver al panel
+</a>
+
+<div style="background:var(--color-bg2);border:1px solid var(--color-border);border-radius:12px;padding:28px;max-width:620px;">
+    @if (!formatoNuevo)
+    {
+        <p style="color:var(--color-muted);">La temporada activa no tiene formato Apertura y Clausura, así que no hay cuadrangular.</p>
+    }
+    else if (yaSorteado)
+    {
+        <p style="color:var(--color-gold);">✅ El cuadrangular de esta temporada ya fue sorteado. Lo ves en Copas → Cuadrangular.</p>
+    }
+    else if (!torneosListos)
+    {
+        <p style="color:var(--color-muted);">Primero hay que cerrar el Apertura y el Clausura.</p>
+    }
+    else if (plan == null)
+    {
+        <p style="color:var(--color-red);">⚠️ @error</p>
+        <p style="color:var(--color-muted);font-size:13px;">Si falta el campeón de la Copa Argentina, jugá la final antes de sortear el cuadrangular.</p>
+    }
+    else
+    {
+        <div style="background:var(--color-bg3);border-radius:8px;padding:16px;margin-bottom:20px;font-size:14px;line-height:2;">
+            <div>🥇 Campeón Apertura: <strong>@nom(plan.Apertura)</strong></div>
+            <div>🥇 Campeón Clausura: <strong>@nom(plan.Clausura)</strong></div>
+            <div>🏆 Campeón Copa Argentina: <strong>@nom(plan.Copa)</strong></div>
+            <div>📅 Campeón tabla anual: <strong>@nom(plan.Anual)</strong>
+                @if (plan.AnualReemplazado)
+                {
+                    <span style="color:var(--color-muted);font-size:12px;">(entra el segundo de la tabla: el primero ya es campeón de Apertura y Clausura)</span>
+                }
+            </div>
+        </div>
+
+        <h3 style="font-size:13px;letter-spacing:2px;color:var(--color-gold);text-transform:uppercase;margin-bottom:10px;">Cruces</h3>
+        <div style="font-size:14px;line-height:2;margin-bottom:20px;">
+            @foreach (var s in plan.Semis)
+            {
+                <div>Semifinal: <strong>@nom(s.Local)</strong> vs <strong>@nom(s.Visitante)</strong></div>
+            }
+            @if (plan.Semis.Count == 2)
+            {
+                <div>Final: ganador de la semifinal 1 vs ganador de la semifinal 2</div>
+            }
+            else if (plan.Semis.Count == 1)
+            {
+                <div>Final: <strong>@nom(plan.FinalLocal)</strong> (espera en la final) vs ganador de la semifinal</div>
+            }
+            else
+            {
+                <div>Final directa: <strong>@nom(plan.FinalLocal)</strong> vs <strong>@nom(plan.FinalVisitante)</strong></div>
+            }
+        </div>
+
+        <button type="button" class="btn-primary" onclick="sortearCuadrangular()">🎲 Armar el cuadrangular</button>
+        <div id="cuad-msg" style="margin-top:12px;font-size:13px;"></div>
+    }
+</div>
+
+@section Scripts {
+<script>
+async function sortearCuadrangular() {
+    if (!confirm('¿Armar el cuadrangular con estos clasificados?')) return;
+    const r = await fetch('/Admin/SortearCuadrangular', { method: 'POST' });
+    const d = await r.json();
+    const msg = document.getElementById('cuad-msg');
+    if (d.ok) { msg.textContent = '✅ Cuadrangular creado.'; setTimeout(() => location.href = '/Copas/Cuadrangular', 800); }
+    else msg.textContent = '⚠️ ' + (d.msg || 'Error');
+}
+</script>
+}

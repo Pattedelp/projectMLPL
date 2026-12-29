@@ -1477,6 +1477,139 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
             catch (Exception ex) { tx.Rollback(); throw new Exception("Error sorteando supercopa: " + ex.Message); }
         }
 
+        // ── CUADRANGULAR ────────────────────────────────
+
+        /// <summary>Campeones de Apertura y Clausura (Primera) de la temporada. 0 si todavia no estan.</summary>
+        public (int apertura, int clausura) GetCampeonesTorneos(int temporadaId)
+        {
+            int ap = 0, cl = 0;
+            using var conn = GetConnection();
+            using var cmd = new NpgsqlCommand(@"
+                SELECT t.tipo, tr.equipo_id
+                FROM temporada_resultados tr JOIN torneos t ON t.id = tr.torneo_id
+                WHERE tr.temporada_id = @T AND tr.division_id = 1 AND tr.campeon = true", conn);
+            cmd.Parameters.AddWithValue("@T", temporadaId);
+            conn.Open();
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (r.GetString(0) == "apertura") ap = r.GetInt32(1);
+                else if (r.GetString(0) == "clausura") cl = r.GetInt32(1);
+            }
+            return (ap, cl);
+        }
+
+        /// <summary>Ganador de la final de la Copa Argentina de la temporada, o 0 si no se jugo.</summary>
+        public int GetCampeonCopaArgentina(int temporadaId)
+        {
+            using var conn = GetConnection();
+            using var cmd = new NpgsqlCommand(@"
+                SELECT CASE WHEN cp.goles_local > cp.goles_visitante THEN cp.equipo_local_id ELSE cp.equipo_visitante_id END
+                FROM copa_partidos cp
+                JOIN copas c ON cp.copa_id = c.id
+                JOIN copa_rondas cr ON cp.ronda_id = cr.id
+                WHERE c.temporada_id = @T AND c.tipo = 'copa_argentina' AND cr.nombre = 'Final' AND cp.jugado = true
+                FETCH FIRST 1 ROW ONLY", conn);
+            cmd.Parameters.AddWithValue("@T", temporadaId);
+            conn.Open();
+            var r = cmd.ExecuteScalar();
+            return r == null || r is DBNull ? 0 : Convert.ToInt32(r);
+        }
+
+        public bool AmbosTorneosFinalizados(int temporadaId)
+        {
+            try
+            {
+                using var conn = GetConnection();
+                using var cmd = new NpgsqlCommand(
+                    "SELECT COUNT(*) FROM torneos WHERE temporada_id = @T AND finalizado = true", conn);
+                cmd.Parameters.AddWithValue("@T", temporadaId);
+                conn.Open();
+                return Convert.ToInt32(cmd.ExecuteScalar()) >= 2;
+            }
+            catch { return false; }
+        }
+
+        public bool ExisteCuadrangular(int temporadaId)
+        {
+            using var conn = GetConnection();
+            using var cmd = new NpgsqlCommand(
+                "SELECT COUNT(*) FROM copas WHERE temporada_id = @T AND tipo = 'cuadrangular'", conn);
+            cmd.Parameters.AddWithValue("@T", temporadaId);
+            conn.Open();
+            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+        }
+
+        public Dictionary<int, string> GetNombresEquipos(IEnumerable<int> ids)
+        {
+            var dic = new Dictionary<int, string>();
+            var lista = ids.Where(i => i > 0).Distinct().ToArray();
+            if (lista.Length == 0) return dic;
+            using var conn = GetConnection();
+            using var cmd = new NpgsqlCommand("SELECT id, nombre FROM equipos WHERE id = ANY(@Ids)", conn);
+            cmd.Parameters.AddWithValue("@Ids", lista);
+            conn.Open();
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) dic[r.GetInt32(0)] = r.GetString(1);
+            return dic;
+        }
+
+        /// <summary>Crea la copa 'cuadrangular' con sus semifinales y su final segun el plan.</summary>
+        public int SortearCuadrangular(int temporadaId, CuadrangularPlan plan)
+        {
+            if (ExisteCuadrangular(temporadaId))
+                throw new Exception("El cuadrangular de esta temporada ya fue sorteado.");
+
+            using var conn = GetConnection();
+            conn.Open();
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                int copaId;
+                using (var cmd = new NpgsqlCommand(
+                    "INSERT INTO copas (temporada_id, tipo, nombre, finalizada) VALUES (@T, 'cuadrangular', 'Cuadrangular', false) RETURNING id", conn, tx))
+                {
+                    cmd.Parameters.AddWithValue("@T", temporadaId);
+                    copaId = Convert.ToInt32(cmd.ExecuteScalar());
+                }
+
+                bool haySemis = plan.Semis.Count > 0;
+                if (haySemis)
+                {
+                    int semiId;
+                    using (var cmd = new NpgsqlCommand(
+                        "INSERT INTO copa_rondas (copa_id, nombre, orden, habilitada) VALUES (@C, 'Semifinal', 1, true) RETURNING id", conn, tx))
+                    {
+                        cmd.Parameters.AddWithValue("@C", copaId);
+                        semiId = Convert.ToInt32(cmd.ExecuteScalar());
+                    }
+                    foreach (var s in plan.Semis)
+                        InsertarPartidoCopa(conn, tx, semiId, copaId, s.Local, s.Visitante, s.Pos);
+                }
+
+                int finalId;
+                using (var cmd = new NpgsqlCommand(
+                    "INSERT INTO copa_rondas (copa_id, nombre, orden, habilitada) VALUES (@C, 'Final', @O, @H) RETURNING id", conn, tx))
+                {
+                    cmd.Parameters.AddWithValue("@C", copaId);
+                    cmd.Parameters.AddWithValue("@O", haySemis ? 2 : 1);
+                    cmd.Parameters.AddWithValue("@H", !haySemis);
+                    finalId = Convert.ToInt32(cmd.ExecuteScalar());
+                }
+
+                // Final: con 2 semis queda vacia (la completan los ganadores); con 1 semi espera uno;
+                // sin semis ya tiene a los dos finalistas.
+                if (plan.FinalLocal > 0)
+                    InsertarPartidoCopa(conn, tx, finalId, copaId, plan.FinalLocal, plan.FinalVisitante, 0);
+                else
+                    InsertarPartidoCopaVacio(conn, tx, finalId, copaId, 0);
+
+                tx.Commit();
+                return copaId;
+            }
+            catch (Exception ex) { tx.Rollback(); throw new Exception("Error sorteando el cuadrangular: " + ex.Message); }
+        }
+
         public string? GetTipoCopaDePartido(int copaPartidoId)
         {
             using var conn = GetConnection();

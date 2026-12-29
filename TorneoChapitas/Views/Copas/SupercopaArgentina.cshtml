@@ -17,6 +17,11 @@
        class="@(Model.Copa.Tipo == "copa_argentina" ? "active" : "")">Copa Argentina</a>
     <a asp-controller="Copas" asp-action="SupercopaArgentina"
        class="@(Model.Copa.Tipo == "supercopa" ? "active" : "")">Supercopa Argentina</a>
+    @if (ViewBag.HayCuadrangular == true)
+    {
+        <a asp-controller="Copas" asp-action="Cuadrangular"
+           class="@(Model.Copa.Tipo == "cuadrangular" ? "active" : "")">Cuadrangular</a>
+    }
 </nav>
 
 <div class="bracket-scroll">

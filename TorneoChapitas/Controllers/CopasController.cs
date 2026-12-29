@@ -22,8 +22,19 @@ namespace TorneoAmigos.Controllers
             ViewBag.ActivePage = "copas";
             var vm = _repo.GetCopaFull("copa_argentina");
             if (vm == null) return View("SinCopa", "Copa Argentina");
+            ViewBag.HayCuadrangular = _repo.GetCopaActiva("cuadrangular") != null;
             vm.EsAdmin = User.IsInRole("Admin");
             return View(vm);
+        }
+
+        public IActionResult Cuadrangular()
+        {
+            ViewBag.ActivePage = "copas";
+            var vm = _repo.GetCopaFull("cuadrangular");
+            if (vm == null) return View("SinCopa", "Cuadrangular");
+            ViewBag.HayCuadrangular = true;
+            vm.EsAdmin = User.IsInRole("Admin");
+            return View("SupercopaArgentina", vm);
         }
 
         public IActionResult SupercopaArgentina()
@@ -31,6 +42,7 @@ namespace TorneoAmigos.Controllers
             ViewBag.ActivePage = "copas";
             var vm = _repo.GetCopaFull("supercopa");
             if (vm == null) return View("SinCopa", "Supercopa Argentina");
+            ViewBag.HayCuadrangular = _repo.GetCopaActiva("cuadrangular") != null;
             vm.EsAdmin = User.IsInRole("Admin");
             return View(vm);
         }

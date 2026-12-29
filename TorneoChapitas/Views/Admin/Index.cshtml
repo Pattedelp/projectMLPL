@@ -24,6 +24,95 @@
     <div class="admin-section">
         <h2 class="admin-section-title">📅 Temporada Activa: @Model.TemporadaActiva.Nombre</h2>
 
+        @if (ViewBag.TorneoActivo != null)
+        {
+            var torneoActivo = (TorneoAmigos.Models.Torneo)ViewBag.TorneoActivo;
+            var tPrim = (ViewBag.TablaPrimeraReducido as List<TorneoAmigos.Models.PosicionViewModel>) ?? new List<TorneoAmigos.Models.PosicionViewModel>();
+            var tB    = (ViewBag.TablaBReducido as List<TorneoAmigos.Models.PosicionViewModel>) ?? new List<TorneoAmigos.Models.PosicionViewModel>();
+            int defCampeon = tPrim.Count > 0 ? tPrim[0].EquipoId : 0;
+            int defDesc1   = tPrim.Count > 1 ? tPrim[tPrim.Count - 2].EquipoId : 0;
+            int defDesc2   = tPrim.Count > 0 ? tPrim[tPrim.Count - 1].EquipoId : 0;
+            int defAsc1    = tB.Count > 0 ? tB[0].EquipoId : 0;
+            int defAsc2    = tB.Count > 1 ? tB[1].EquipoId : 0;
+            <div style="background:var(--color-bg2);border:1px solid var(--color-gold);border-radius:12px;padding:20px;margin-bottom:16px;">
+                <h3 style="font-family:var(--font-heading);font-size:13px;letter-spacing:2px;color:var(--color-gold);text-transform:uppercase;margin-bottom:6px;">
+                    🏁 Cerrar @torneoActivo.Nombre
+                </h3>
+                <p style="color:var(--color-muted);font-size:12px;margin-bottom:16px;">
+                    Guarda los resultados de Primera y de la B, entrega el título, mueve a los equipos y
+                    @(torneoActivo.Tipo == "apertura" ? "arma el fixture del Clausura." : "deja la temporada lista para el cierre final.")
+                    Las opciones vienen cargadas con las tablas actuales: cambialas solo si hace falta.
+                </p>
+                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px;">
+                    <div>
+                        <label style="font-size:11px;color:var(--color-muted);display:block;margin-bottom:4px;">Campeón de Primera</label>
+                        <select id="ct-campeon" class="form-control" style="font-size:13px;">
+                            @foreach (var e in tPrim) { <option value="@e.EquipoId" selected="@(e.EquipoId == defCampeon)">@e.Posicion. @e.NombreEquipo (@e.Puntos pts)</option> }
+                        </select>
+                    </div>
+                    <div></div>
+                    <div>
+                        <label style="font-size:11px;color:var(--color-muted);display:block;margin-bottom:4px;">Desciende 1 (de Primera)</label>
+                        <select id="ct-desc1" class="form-control" style="font-size:13px;">
+                            @foreach (var e in tPrim) { <option value="@e.EquipoId" selected="@(e.EquipoId == defDesc1)">@e.Posicion. @e.NombreEquipo</option> }
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:11px;color:var(--color-muted);display:block;margin-bottom:4px;">Desciende 2 (de Primera)</label>
+                        <select id="ct-desc2" class="form-control" style="font-size:13px;">
+                            @foreach (var e in tPrim) { <option value="@e.EquipoId" selected="@(e.EquipoId == defDesc2)">@e.Posicion. @e.NombreEquipo</option> }
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:11px;color:var(--color-muted);display:block;margin-bottom:4px;">Asciende 1 (de la B)</label>
+                        <select id="ct-asc1" class="form-control" style="font-size:13px;">
+                            @foreach (var e in tB) { <option value="@e.EquipoId" selected="@(e.EquipoId == defAsc1)">@e.Posicion. @e.NombreEquipo</option> }
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:11px;color:var(--color-muted);display:block;margin-bottom:4px;">Asciende 2 (de la B)</label>
+                        <select id="ct-asc2" class="form-control" style="font-size:13px;">
+                            @foreach (var e in tB) { <option value="@e.EquipoId" selected="@(e.EquipoId == defAsc2)">@e.Posicion. @e.NombreEquipo</option> }
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:11px;color:var(--color-muted);display:block;margin-bottom:4px;">Promoción: baja de Primera (opcional)</label>
+                        <select id="ct-promo-desc" class="form-control" style="font-size:13px;">
+                            <option value="0" selected="selected">Sin promoción</option>
+                            @foreach (var e in tPrim) { <option value="@e.EquipoId">@e.Posicion. @e.NombreEquipo</option> }
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:11px;color:var(--color-muted);display:block;margin-bottom:4px;">Promoción: sube de la B (opcional)</label>
+                        <select id="ct-promo-asc" class="form-control" style="font-size:13px;">
+                            <option value="0" selected="selected">Sin promoción</option>
+                            @foreach (var e in tB) { <option value="@e.EquipoId">@e.Posicion. @e.NombreEquipo</option> }
+                        </select>
+                    </div>
+                </div>
+                <button type="button" class="btn-primary" onclick="cerrarTorneo('@torneoActivo.Nombre')">🏁 Cerrar @torneoActivo.Nombre</button>
+                <script>
+                async function cerrarTorneo(nombre) {
+                    if (!confirm('¿Cerrar el ' + nombre + '? Se mueven los equipos entre divisiones y no se puede deshacer desde la app.')) return;
+                    const v = id => parseInt(document.getElementById(id).value || '0', 10);
+                    const r = await fetch('/Admin/CerrarTorneo', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            campeonPrimeraId: v('ct-campeon'),
+                            descenso1Id: v('ct-desc1'), descenso2Id: v('ct-desc2'),
+                            ascenso1Id: v('ct-asc1'), ascenso2Id: v('ct-asc2'),
+                            descensoPromoId: v('ct-promo-desc'), ascensoPromoId: v('ct-promo-asc')
+                        })
+                    });
+                    const d = await r.json();
+                    if (d.ok) { alert('✅ ' + d.msg); location.reload(); }
+                    else alert('⚠️ ' + d.msg);
+                }
+                </script>
+            </div>
+        }
+
         <div style="display:flex;flex-direction:column;gap:12px;">
 
 <!-- AGREGAR JUGADORES -->

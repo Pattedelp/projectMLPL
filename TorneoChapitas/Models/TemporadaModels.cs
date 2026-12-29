@@ -24,6 +24,17 @@ namespace TorneoAmigos.Models
         public const string AperturaClausura = "apertura_clausura"; // T23 en adelante
     }
 
+    public class Torneo
+    {
+        public int Id { get; set; }
+        public int TemporadaId { get; set; }
+        public string Tipo { get; set; } = "";      // apertura | clausura
+        public string Nombre { get; set; } = "";
+        public int Orden { get; set; }
+        public bool Activo { get; set; }
+        public bool Finalizado { get; set; }
+    }
+
     public class TemporadaResultado
     {
         public int Id { get; set; }

@@ -39,6 +39,8 @@ namespace TorneoAmigos.Controllers
                 }).ToList();
                 ViewBag.TablaPrimeraReducido = _repo.GetTablaPosiciones(1);
                 ViewBag.TodosJugadosB = tablaB.Count >= 6 && _tempRepo.TodosLosPartidosRegularesJugados(2);
+                ViewBag.TorneoActivo = _tempRepo.GetTorneoActivo();
+                ViewBag.FormatoTemporada = _tempRepo.GetFormatoTemporadaActiva();
             }
             ViewBag.EquiposTodos = _repo.GetEquiposByDivision(1)
                 .Concat(_repo.GetEquiposByDivision(2))
@@ -191,12 +193,48 @@ namespace TorneoAmigos.Controllers
             return Json(new { ok });
         }
 
+        // ── CERRAR TORNEO (Apertura / Clausura) ─────────
+        [HttpPost]
+        public IActionResult CerrarTorneo([FromBody] CerrarTorneoDto dto)
+        {
+            var temporada = _tempRepo.GetTemporadaActiva();
+            if (temporada == null) return Json(new { ok = false, msg = "No hay temporada activa" });
+            if (_tempRepo.GetFormatoTemporadaActiva() != FormatoTemporada.AperturaClausura)
+                return Json(new { ok = false, msg = "Esta temporada no tiene formato Apertura y Clausura." });
+
+            var tablaPrimera = _repo.GetTablaPosiciones(1);
+            var tablaB       = _repo.GetTablaPosiciones(2);
+            if (tablaPrimera.Count < 3 || tablaB.Count < 2)
+                return Json(new { ok = false, msg = "Las tablas todavia no tienen partidos suficientes." });
+
+            // Lo que no viene en el pedido se toma de la tabla: campeon = 1.º, bajan los 2 ultimos, suben los 2 primeros de la B
+            int campeon = dto.CampeonPrimeraId > 0 ? dto.CampeonPrimeraId : tablaPrimera[0].EquipoId;
+            var descensos = new List<int>
+            {
+                dto.Descenso1Id > 0 ? dto.Descenso1Id : tablaPrimera[tablaPrimera.Count - 2].EquipoId,
+                dto.Descenso2Id > 0 ? dto.Descenso2Id : tablaPrimera[tablaPrimera.Count - 1].EquipoId
+            };
+            var ascensos = new List<int>
+            {
+                dto.Ascenso1Id > 0 ? dto.Ascenso1Id : tablaB[0].EquipoId,
+                dto.Ascenso2Id > 0 ? dto.Ascenso2Id : tablaB[1].EquipoId
+            };
+            if (descensos[0] == descensos[1] || ascensos[0] == ascensos[1])
+                return Json(new { ok = false, msg = "Los descensos y los ascensos no pueden repetir equipo." });
+
+            var (ok, msg) = _tempRepo.CerrarTorneo(temporada.Id, tablaPrimera, tablaB, campeon,
+                descensos, ascensos, dto.DescensoPromoId, dto.AscensoPromoId);
+            return Json(new { ok, msg });
+        }
+
         // ── FINALIZAR TEMPORADA ─────────────────────────
         [HttpPost]
         public IActionResult FinalizarTemporada([FromBody] FinalizarTemporadaDto? dto)
         {
             var temporada = _tempRepo.GetTemporadaActiva();
             if (temporada == null) return Json(new { ok = false, msg = "No hay temporada activa" });
+            if (_tempRepo.GetFormatoTemporadaActiva() != FormatoTemporada.Clasico)
+                return Json(new { ok = false, msg = "Esta temporada es Apertura y Clausura: se cierra por torneo. El cierre final llega en una fase posterior." });
 
             // Usar borrador guardado, con fallback al DTO por compatibilidad
             var cierre = _tempRepo.GetCierre(temporada.Id);
@@ -618,6 +656,17 @@ public IActionResult GetEquiposTodos()
         public List<int>? EquiposPrimera { get; set; }
         public List<int>? EquiposB { get; set; }
         public List<int>? EquiposC { get; set; }
+    }
+
+    public class CerrarTorneoDto
+    {
+        public int CampeonPrimeraId { get; set; }
+        public int Descenso1Id { get; set; }
+        public int Descenso2Id { get; set; }
+        public int Ascenso1Id { get; set; }
+        public int Ascenso2Id { get; set; }
+        public int DescensoPromoId { get; set; }   // 0 = sin promocion
+        public int AscensoPromoId { get; set; }    // 0 = sin promocion
     }
 
     public class SortearSupercopaDto

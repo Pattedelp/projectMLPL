@@ -192,10 +192,12 @@ namespace TorneoAmigos.Data
         {
             using var conn = GetConnection();
             conn.Open();
+            int? torneoActivo = GetTorneoActivoId();
             int fechaId;
             using (var cmd = new NpgsqlCommand(
-                "SELECT id FROM fechas WHERE divisionid = 2 ORDER BY numero DESC LIMIT 1", conn))
+                "SELECT id FROM fechas WHERE divisionid = 2" + (torneoActivo.HasValue ? " AND torneo_id = @Tor" : "") + " ORDER BY numero DESC LIMIT 1", conn))
             {
+                if (torneoActivo.HasValue) cmd.Parameters.AddWithValue("@Tor", torneoActivo.Value);
                 var r = cmd.ExecuteScalar();
                 if (r == null) return false;
                 fechaId = Convert.ToInt32(r);
@@ -231,9 +233,12 @@ namespace TorneoAmigos.Data
             // Verificar que no existan ya partidos del reducido
             using var conn = GetConnection();
             conn.Open();
+            int? torneoActivo = GetTorneoActivoId();
             using (var chk = new NpgsqlCommand(
-                "SELECT COUNT(*) FROM partidos WHERE tipo_partido IN ('reducido_semi','reducido_final','promocion') AND divisionid = 2", conn))
+                "SELECT COUNT(*) FROM partidos WHERE tipo_partido IN ('reducido_semi','reducido_final','promocion') AND divisionid = 2"
+                + (torneoActivo.HasValue ? " AND fechaid IN (SELECT id FROM fechas WHERE torneo_id = @Tor)" : ""), conn))
             {
+                if (torneoActivo.HasValue) chk.Parameters.AddWithValue("@Tor", torneoActivo.Value);
                 if (Convert.ToInt32(chk.ExecuteScalar()) > 0)
                     return (false, "Ya existe un reducido generado para esta temporada.");
             }
@@ -241,8 +246,9 @@ namespace TorneoAmigos.Data
             // Obtener la última fecha de la B para agregar los partidos después
             int fechaId;
             using (var cmdF = new NpgsqlCommand(
-                "SELECT id FROM fechas WHERE divisionid = 2 ORDER BY numero DESC LIMIT 1", conn))
+                "SELECT id FROM fechas WHERE divisionid = 2" + (torneoActivo.HasValue ? " AND torneo_id = @Tor" : "") + " ORDER BY numero DESC LIMIT 1", conn))
             {
+                if (torneoActivo.HasValue) cmdF.Parameters.AddWithValue("@Tor", torneoActivo.Value);
                 var result = cmdF.ExecuteScalar();
                 if (result == null) return (false, "No hay fechas en la Primera Nacional.");
                 fechaId = Convert.ToInt32(result);
@@ -719,6 +725,202 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
             catch { return null; }
         }
 
+        /// <summary>Formato de la temporada activa ('clasico' si no hay columna o no hay temporada).</summary>
+        public string GetFormatoTemporadaActiva()
+        {
+            try
+            {
+                using var conn = GetConnection();
+                conn.Open();
+                using var cmd = new NpgsqlCommand(
+                    "SELECT formato FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY", conn);
+                var r = cmd.ExecuteScalar();
+                return r == null || r is DBNull ? FormatoTemporada.Clasico : Convert.ToString(r) ?? FormatoTemporada.Clasico;
+            }
+            catch { return FormatoTemporada.Clasico; }
+        }
+
+        /// <summary>Torneo en juego de la temporada activa, o null.</summary>
+        public Torneo? GetTorneoActivo()
+        {
+            try
+            {
+                using var conn = GetConnection();
+                conn.Open();
+                using var cmd = new NpgsqlCommand(@"
+                    SELECT id, temporada_id, tipo, nombre, orden, activo, finalizado FROM torneos
+                    WHERE activo = true
+                      AND temporada_id = (SELECT id FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY)
+                    ORDER BY orden FETCH FIRST 1 ROW ONLY", conn);
+                using var r = cmd.ExecuteReader();
+                if (!r.Read()) return null;
+                return new Torneo
+                {
+                    Id = r.GetInt32(0), TemporadaId = r.GetInt32(1), Tipo = r.GetString(2),
+                    Nombre = r.GetString(3), Orden = r.GetInt32(4), Activo = r.GetBoolean(5), Finalizado = r.GetBoolean(6)
+                };
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// Cierra el torneo en juego (Apertura o Clausura): pasa los partidos al historial, guarda los
+        /// resultados de Primera y de la B, mueve a los equipos (descensos, ascensos y promocion),
+        /// registra el titulo del campeon y, si era el Apertura, arma el fixture del Clausura.
+        /// Todo ocurre en una sola transaccion: si algo falla no queda nada a medias.
+        /// </summary>
+        public (bool ok, string msg) CerrarTorneo(int temporadaId,
+            List<PosicionViewModel> tablaPrimera, List<PosicionViewModel> tablaB,
+            int campeonPrimeraId, List<int> descensos, List<int> ascensos,
+            int descensoPromoId, int ascensoPromoId)
+        {
+            var torneo = GetTorneoActivo();
+            if (torneo == null) return (false, "No hay un torneo en juego.");
+            if (campeonPrimeraId <= 0) return (false, "No se pudo determinar el campeon de Primera.");
+
+            using var conn = GetConnection();
+            conn.Open();
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                // 1) No se cierra con partidos regulares sin jugar
+                using (var chk = new NpgsqlCommand(@"
+                    SELECT COUNT(*) FROM partidos p JOIN fechas f ON p.fechaid = f.id
+                    WHERE f.torneo_id = @Tor AND p.jugado = false AND COALESCE(p.tipo_partido,'regular') = 'regular'", conn, tx))
+                {
+                    chk.Parameters.AddWithValue("@Tor", torneo.Id);
+                    int pendientes = Convert.ToInt32(chk.ExecuteScalar());
+                    if (pendientes > 0)
+                        return (false, $"Faltan {pendientes} partidos por jugar en el {torneo.Nombre}.");
+                }
+
+                string temporadaNombre;
+                using (var cmdNom = new NpgsqlCommand("SELECT nombre FROM temporadas WHERE id = @Id", conn, tx))
+                {
+                    cmdNom.Parameters.AddWithValue("@Id", temporadaId);
+                    temporadaNombre = (cmdNom.ExecuteScalar() as string) ?? $"Temporada {temporadaId}";
+                }
+
+                // 2) Historial partido por partido (solo los de este torneo)
+                using (var cmdMigrar = new NpgsqlCommand(@"
+                    INSERT INTO enfrentamientos_historicos
+                        (equipo_local_id, equipo_visitante_id, goles_local, goles_visitante, torneo, temporada_nombre, division_id, fecha_numero)
+                    SELECT p.equipolocalid, p.equipovisitanteid, p.goleslocal, p.golesvisitante,
+                           CASE COALESCE(p.tipo_partido,'regular')
+                               WHEN 'reducido_semi'  THEN 'Reducido (Semifinal)'
+                               WHEN 'reducido_final' THEN 'Reducido (Final)'
+                               WHEN 'promocion'      THEN 'Promoción'
+                               ELSE 'Liga'
+                           END,
+                           @TNom, p.divisionid, f.numero
+                    FROM partidos p
+                    JOIN fechas f ON p.fechaid = f.id
+                    WHERE p.jugado = true
+                      AND f.torneo_id = @Tor
+                      AND COALESCE(p.tipo_partido, 'regular') IN ('regular','reducido_semi','reducido_final','promocion')", conn, tx))
+                {
+                    cmdMigrar.Parameters.AddWithValue("@TNom", temporadaNombre);
+                    cmdMigrar.Parameters.AddWithValue("@Tor", torneo.Id);
+                    cmdMigrar.ExecuteNonQuery();
+                }
+
+                // 3) Resultados del torneo
+                var idsDesc = new HashSet<int>(descensos.Where(i => i > 0));
+                if (descensoPromoId > 0) idsDesc.Add(descensoPromoId);
+                var idsAsc = new HashSet<int>(ascensos.Where(i => i > 0));
+                if (ascensoPromoId > 0) idsAsc.Add(ascensoPromoId);
+                GuardarResultadosTorneo(conn, tx, temporadaId, torneo.Id, 1, tablaPrimera, campeonPrimeraId, idsDesc, new HashSet<int>());
+                GuardarResultadosTorneo(conn, tx, temporadaId, torneo.Id, 2, tablaB, 0, new HashSet<int>(), idsAsc);
+
+                // 4) Movimientos entre divisiones
+                foreach (var id in idsDesc)
+                    EjecutarUpdate(conn, tx, "UPDATE equipos SET divisionid = 2 WHERE id = @Id", id);
+                foreach (var id in idsAsc)
+                    EjecutarUpdate(conn, tx, "UPDATE equipos SET divisionid = 1 WHERE id = @Id", id);
+
+                // 5) Titulo del campeon
+                string tipoTitulo   = torneo.Tipo == "apertura" ? "campeon_apertura" : "campeon_clausura";
+                string nombreTitulo = torneo.Tipo == "apertura" ? "Campeón Apertura"  : "Campeón Clausura";
+                using (var cmdTit = new NpgsqlCommand(@"
+                    INSERT INTO palmares (equipo_id, nombre_equipo, tipo_titulo, nombre_titulo, temporada_id, temporada_nombre)
+                    VALUES (@E, (SELECT nombre FROM equipos WHERE id = @E), @T, @N, @TId, @TNom)", conn, tx))
+                {
+                    cmdTit.Parameters.AddWithValue("@E",    campeonPrimeraId);
+                    cmdTit.Parameters.AddWithValue("@T",    tipoTitulo);
+                    cmdTit.Parameters.AddWithValue("@N",    nombreTitulo);
+                    cmdTit.Parameters.AddWithValue("@TId",  temporadaId);
+                    cmdTit.Parameters.AddWithValue("@TNom", temporadaNombre);
+                    cmdTit.ExecuteNonQuery();
+                }
+
+                // 6) Cerrar el torneo y, si era el Apertura, abrir el Clausura con su fixture
+                using (var cmdFin = new NpgsqlCommand(
+                    "UPDATE torneos SET activo = false, finalizado = true WHERE id = @Id", conn, tx))
+                {
+                    cmdFin.Parameters.AddWithValue("@Id", torneo.Id);
+                    cmdFin.ExecuteNonQuery();
+                }
+
+                string msg = $"{torneo.Nombre} cerrado.";
+                if (torneo.Tipo == "apertura")
+                {
+                    int clausuraId;
+                    using (var cmdCl = new NpgsqlCommand(
+                        "UPDATE torneos SET activo = true WHERE temporada_id = @T AND tipo = 'clausura' RETURNING id", conn, tx))
+                    {
+                        cmdCl.Parameters.AddWithValue("@T", temporadaId);
+                        var r = cmdCl.ExecuteScalar();
+                        if (r == null) throw new Exception("No existe el torneo Clausura de esta temporada.");
+                        clausuraId = Convert.ToInt32(r);
+                    }
+                    var equiposPrimera = GetEquiposIdsByDivision(1, conn, tx);
+                    var equiposB       = GetEquiposIdsByDivision(2, conn, tx);
+                    GenerarFixture(conn, tx, 1, equiposPrimera, false, clausuraId);
+                    GenerarFixture(conn, tx, 2, equiposB, false, clausuraId);
+                    msg += " Se generó el fixture del Clausura.";
+                }
+
+                tx.Commit();
+                return (true, msg);
+            }
+            catch (Exception ex)
+            {
+                tx.Rollback();
+                return (false, "Error cerrando el torneo: " + ex.Message);
+            }
+        }
+
+        private void GuardarResultadosTorneo(NpgsqlConnection conn, NpgsqlTransaction tx,
+            int temporadaId, int torneoId, int divisionId, List<PosicionViewModel> tabla,
+            int campeonId, HashSet<int> descendidos, HashSet<int> ascendidos)
+        {
+            for (int i = 0; i < tabla.Count; i++)
+            {
+                var f = tabla[i];
+                using var cmd = new NpgsqlCommand(@"
+                    INSERT INTO temporada_resultados
+                        (temporada_id, torneo_id, equipo_id, division_id, posicion, puntos,
+                         partidos_jugados, ganados, perdidos, goles_favor, goles_contra,
+                         campeon, ascendio, descendio)
+                    VALUES (@T, @Tor, @E, @D, @Pos, @Pts, @PJ, @G, @P, @GF, @GC, @Camp, @Asc, @Des)", conn, tx);
+                cmd.Parameters.AddWithValue("@T",    temporadaId);
+                cmd.Parameters.AddWithValue("@Tor",  torneoId);
+                cmd.Parameters.AddWithValue("@E",    f.EquipoId);
+                cmd.Parameters.AddWithValue("@D",    divisionId);
+                cmd.Parameters.AddWithValue("@Pos",  f.Posicion);
+                cmd.Parameters.AddWithValue("@Pts",  f.Puntos);
+                cmd.Parameters.AddWithValue("@PJ",   f.PartidosJugados);
+                cmd.Parameters.AddWithValue("@G",    f.Ganados);
+                cmd.Parameters.AddWithValue("@P",    f.Perdidos);
+                cmd.Parameters.AddWithValue("@GF",   f.GolesAFavor);
+                cmd.Parameters.AddWithValue("@GC",   f.GolesEnContra);
+                cmd.Parameters.AddWithValue("@Camp", campeonId > 0 && f.EquipoId == campeonId);
+                cmd.Parameters.AddWithValue("@Asc",  ascendidos.Contains(f.EquipoId));
+                cmd.Parameters.AddWithValue("@Des",  descendidos.Contains(f.EquipoId));
+                cmd.ExecuteNonQuery();
+            }
+        }
+
         public bool RegenerarFixture()
         {
             // Solo si no hay partidos jugados
@@ -742,11 +944,11 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
             return true;
         }
 
-        private List<int> GetEquiposIdsByDivision(int divisionId, NpgsqlConnection conn)
+        private List<int> GetEquiposIdsByDivision(int divisionId, NpgsqlConnection conn, NpgsqlTransaction? tx = null)
         {
             var ids = new List<int>();
             using var cmd = new NpgsqlCommand(
-                "SELECT id FROM equipos WHERE divisionid = @D AND activo = true ORDER BY id", conn);
+                "SELECT id FROM equipos WHERE divisionid = @D AND activo = true ORDER BY id", conn, tx);
             cmd.Parameters.AddWithValue("@D", divisionId);
             using var r = cmd.ExecuteReader();
             while (r.Read()) ids.Add(r.GetInt32(0));

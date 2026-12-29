@@ -95,6 +95,43 @@
         @await Html.PartialAsync("_MiniTabla", Model.PrimeraC)
     }
 </div>
+@if (ViewBag.TablaAnualHome is List<TorneoAmigos.Models.PosicionViewModel> anualHome && anualHome.Any())
+{
+    <div class="home-sections" style="margin-top:24px;">
+        <div class="division-widget">
+            <div class="widget-header">
+                <span class="widget-title">📅 Tabla anual</span>
+                <a asp-controller="PrimeraDivision" asp-action="Anual" class="widget-link">Ver completa →</a>
+            </div>
+            <div class="tabla-wrapper">
+                <table class="tabla-posiciones">
+                    <thead><tr><th>#</th><th>Equipo</th><th>PJ</th><th>GC</th><th>PTS</th></tr></thead>
+                    <tbody>
+                        @foreach (var f in anualHome.Take(8))
+                        {
+                            <tr class="zona-@f.Zona">
+                                <td class="col-pos">@f.Posicion</td>
+                                <td>
+                                    <a asp-controller="Equipos" asp-action="Detalle" asp-route-id="@f.EquipoId"
+                                       style="color:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:6px;">
+                                        @if (!string.IsNullOrEmpty(f.FlagCode))
+                                        {
+                                            <img src="https://flagcdn.com/16x12/@(f.FlagCode).png" class="flag-sm" alt="" onerror="this.style.display='none'" />
+                                        }
+                                        @f.NombreEquipo
+                                    </a>
+                                </td>
+                                <td class="col-num">@f.PartidosJugados</td>
+                                <td class="col-num">@f.GolesEnContra</td>
+                                <td class="col-pts">@f.Puntos</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
 <style>
 .home-sections-3 { display:flex; flex-wrap:wrap; justify-content:center; gap:24px; }
 .home-sections-3 > * { flex:1 1 300px; max-width:420px; }

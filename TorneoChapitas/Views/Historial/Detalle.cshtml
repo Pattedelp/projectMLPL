@@ -254,6 +254,35 @@
     </div>
 }
 
+@* ── CAMPEONES (temporadas Apertura y Clausura) ── *@
+@{
+    var campsAC = new[] {
+        ("campeon_apertura", "🏆", "Apertura"), ("campeon_clausura", "🏆", "Clausura"),
+        ("campeon_anual", "📅", "Tabla anual"), ("campeon_cuadrangular", "⭐", "Cuadrangular")
+    }.Select(x => (Icono: x.Item2, Etiqueta: x.Item3, T: titulosTemp.FirstOrDefault(t => t.TipoTitulo == x.Item1)))
+     .Where(x => x.T != null).ToList();
+    var campsB = titulosTemp.Where(t => t.TipoTitulo == "campeon_primera_b" && ((t.NombreTitulo ?? "").Contains("Apertura") || (t.NombreTitulo ?? "").Contains("Clausura"))).ToList();
+}
+@if (campsAC.Any() || campsB.Any())
+{
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin:0 0 20px;">
+        @foreach (var c in campsAC)
+        {
+            <div style="background:var(--color-bg2);border:1px solid var(--color-border);border-radius:10px;padding:10px 16px;">
+                <div style="font-size:10px;letter-spacing:2px;color:var(--color-gold);text-transform:uppercase;">@c.Icono @c.Etiqueta</div>
+                <div style="font-size:15px;font-weight:700;color:var(--color-text);">@c.T!.NombreEquipo</div>
+            </div>
+        }
+        @foreach (var b in campsB)
+        {
+            <div style="background:var(--color-bg2);border:1px solid var(--color-border);border-radius:10px;padding:10px 16px;">
+                <div style="font-size:10px;letter-spacing:2px;color:#8aabcc;text-transform:uppercase;">🥈 @(b.NombreTitulo!.Contains("Apertura") ? "B Apertura" : "B Clausura")</div>
+                <div style="font-size:15px;font-weight:700;color:var(--color-text);">@b.NombreEquipo</div>
+            </div>
+        }
+    </div>
+}
+
 <!-- COPAS -->
 @if (tieneCopas) {
     <div id="tab-copas-content" style="display:none;">

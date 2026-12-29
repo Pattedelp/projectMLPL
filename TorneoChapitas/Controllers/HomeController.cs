@@ -36,6 +36,14 @@ namespace TorneoAmigos.Controllers
                 vm.PrimeraC = BuildVM(3);
             ViewBag.RankingFifa = null; // Moved to /Ranking page
 
+            // Mini tabla anual: solo en temporadas Apertura y Clausura
+            try
+            {
+                if (_tempRepo.GetFormatoTemporadaActiva() == FormatoTemporada.AperturaClausura)
+                    ViewBag.TablaAnualHome = _repo.GetTablaAnual();
+            }
+            catch { ViewBag.TablaAnualHome = null; }
+
             // ── EXTRAS: récords históricos + evolución de posiciones ──
             ViewBag.HomeExtras = new HomeExtrasViewModel
             {

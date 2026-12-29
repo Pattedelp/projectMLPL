@@ -37,6 +37,39 @@
             </div>
         }
 
+        @if (ViewBag.CierreAC != null)
+        {
+            var cierreAC = (TorneoAmigos.Controllers.AdminController.CierreAC)ViewBag.CierreAC;
+            var nomAC = (ViewBag.CierreACNombres as Dictionary<int, string>) ?? new Dictionary<int, string>();
+            Func<int, string> nombreAC = id => id > 0 && nomAC.ContainsKey(id) ? nomAC[id] : "Sin definir";
+            <div style="background:var(--color-bg2);border:1px solid var(--color-gold);border-radius:12px;padding:20px;margin-bottom:16px;">
+                <h3 style="font-family:var(--font-heading);font-size:13px;letter-spacing:2px;color:var(--color-gold);text-transform:uppercase;margin-bottom:6px;">
+                    🏁 Cerrar temporada
+                </h3>
+                <p style="color:var(--color-muted);font-size:12px;margin-bottom:12px;">
+                    Guarda las tablas anuales, pasa las copas al historial y entrega los títulos. Los movimientos entre divisiones ya se hicieron al cerrar cada torneo.
+                </p>
+                <div style="background:var(--color-bg3);border-radius:8px;padding:14px;margin-bottom:14px;font-size:14px;line-height:2;">
+                    <div>📅 Campeón anual: <strong>@nombreAC(cierreAC.CampeonAnual)</strong></div>
+                    <div>🏆 Campeón Copa Argentina: <strong>@nombreAC(cierreAC.CampeonCopa)</strong></div>
+                    <div>🏆 Campeón cuadrangular: <strong>@nombreAC(cierreAC.CampeonCuadrangular)</strong>
+                        @if (cierreAC.CampeonCuadrangular <= 0) { <span style="color:var(--color-red);font-size:12px;">(falta jugar la final)</span> }
+                    </div>
+                </div>
+                <p style="color:var(--color-muted);font-size:12px;margin-bottom:14px;">El campeón de la Primera Nacional (B) es el primero de la tabla de la B del Clausura.</p>
+                <button type="button" class="btn-primary" onclick="cerrarTemporadaAC()">🏁 Cerrar temporada</button>
+                <script>
+                async function cerrarTemporadaAC() {
+                    if (!confirm('¿Cerrar la temporada? Se entregan los títulos y no se puede deshacer desde la app.')) return;
+                    const r = await fetch('/Admin/CerrarTemporadaAC', { method: 'POST' });
+                    const d = await r.json();
+                    if (d.ok) { alert('✅ ' + d.msg); location.reload(); }
+                    else alert('⚠️ ' + d.msg);
+                }
+                </script>
+            </div>
+        }
+
         @if (ViewBag.TorneoActivo != null)
         {
             var torneoActivo = (TorneoAmigos.Models.Torneo)ViewBag.TorneoActivo;

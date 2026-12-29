@@ -53,6 +53,18 @@ else
                         <span style="color:var(--color-text);font-weight:500;">@campLiga.NombreEquipo</span>
                     </div>
                 }
+                @foreach (var (tipoAC, iconoAC, etiquetaAC) in new[] { ("campeon_apertura","🏆","Apertura"), ("campeon_clausura","🏆","Clausura"), ("campeon_anual","📅","Anual"), ("campeon_cuadrangular","⭐","Cuadrangular") })
+                {
+                    var campAC = titulos.FirstOrDefault(x => x.TipoTitulo == tipoAC);
+                    if (campAC != null)
+                    {
+                        <div style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:4px;">
+                            <span>@iconoAC</span>
+                            <span style="color:var(--color-muted);">@etiquetaAC:</span>
+                            <span style="color:var(--color-text);font-weight:500;">@campAC.NombreEquipo</span>
+                        </div>
+                    }
+                }
                 @if (campCopa != null)
                 {
                     <div style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:4px;">

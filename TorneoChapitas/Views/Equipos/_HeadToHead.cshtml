@@ -78,7 +78,7 @@
                 <div style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;">
                     @foreach (var t in Model.TitulosA.OrderBy(x => x.TemporadaNombre))
                     {
-                        var icono = t.TipoTitulo switch { "campeon_torneo" => "🏆", "campeon_copa" => "🥇", "campeon_supercopa" => "⭐", "campeon_primera_b" => "🥈", "campeon_primera_c" => "🎖", _ => "🏅" };
+                        var icono = t.TipoTitulo switch { "campeon_torneo" => "🏆", "campeon_copa" => "🥇", "campeon_supercopa" => "⭐", "campeon_cuadrangular" => "⭐", "campeon_apertura" => "🏆", "campeon_clausura" => "🏆", "campeon_anual" => "📅", "campeon_primera_b" => "🥈", "campeon_primera_c" => "🎖", _ => "🏅" };
                         <div style="background:var(--color-bg3);border-radius:6px;padding:6px 12px;font-size:12px;">
                             <span>@icono</span> @t.NombreTitulo
                             <div style="font-size:10px;color:var(--color-muted);">@t.TemporadaNombre</div>
@@ -95,7 +95,7 @@
                 <div style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;">
                     @foreach (var t in Model.TitulosB.OrderBy(x => x.TemporadaNombre))
                     {
-                        var icono = t.TipoTitulo switch { "campeon_torneo" => "🏆", "campeon_copa" => "🥇", "campeon_supercopa" => "⭐", "campeon_primera_b" => "🥈", "campeon_primera_c" => "🎖", _ => "🏅" };
+                        var icono = t.TipoTitulo switch { "campeon_torneo" => "🏆", "campeon_copa" => "🥇", "campeon_supercopa" => "⭐", "campeon_cuadrangular" => "⭐", "campeon_apertura" => "🏆", "campeon_clausura" => "🏆", "campeon_anual" => "📅", "campeon_primera_b" => "🥈", "campeon_primera_c" => "🎖", _ => "🏅" };
                         <div style="background:var(--color-bg3);border-radius:6px;padding:6px 12px;font-size:12px;">
                             <span>@icono</span> @t.NombreTitulo
                             <div style="font-size:10px;color:var(--color-muted);">@t.TemporadaNombre</div>

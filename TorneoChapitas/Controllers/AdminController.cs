@@ -41,6 +41,18 @@ namespace TorneoAmigos.Controllers
                 ViewBag.TodosJugadosB = tablaB.Count >= 6 && _tempRepo.TodosLosPartidosRegularesJugados(2);
                 ViewBag.TorneoActivo = _tempRepo.GetTorneoActivo();
                 ViewBag.FormatoTemporada = _tempRepo.GetFormatoTemporadaActiva();
+
+                // Cierre final (Apertura/Clausura): solo cuando ya se jugo todo
+                if ((ViewBag.FormatoTemporada as string) == FormatoTemporada.AperturaClausura
+                    && ViewBag.TorneoActivo == null
+                    && _tempRepo.AmbosTorneosFinalizados(temporadaActiva.Id)
+                    && _tempRepo.ExisteCuadrangular(temporadaActiva.Id))
+                {
+                    var cierre = ArmarCierreAC(temporadaActiva.Id);
+                    ViewBag.CierreAC = cierre;
+                    ViewBag.CierreACNombres = _tempRepo.GetNombresEquipos(
+                        new[] { cierre.CampeonAnual, cierre.CampeonCopa, cierre.CampeonCuadrangular });
+                }
             }
             ViewBag.EquiposTodos = _repo.GetEquiposByDivision(1)
                 .Concat(_repo.GetEquiposByDivision(2))
@@ -227,6 +239,54 @@ namespace TorneoAmigos.Controllers
             return Json(new { ok, msg });
         }
 
+        // ── CIERRE FINAL (Apertura/Clausura) ────────────
+        public class CierreAC
+        {
+            public List<PosicionViewModel> TablaPrimera { get; set; } = new();
+            public int CampeonAnual { get; set; }
+            public int CampeonCopa { get; set; }
+            public int CampeonCuadrangular { get; set; }
+        }
+
+        private CierreAC ArmarCierreAC(int temporadaId)
+        {
+            var anualPrimera = _repo.GetTablaAnual();
+            return new CierreAC
+            {
+                TablaPrimera        = anualPrimera,
+                CampeonAnual        = anualPrimera.Count > 0 ? anualPrimera[0].EquipoId : 0,
+                CampeonCopa         = _tempRepo.GetCampeonCopaArgentina(temporadaId),
+                CampeonCuadrangular = _tempRepo.GetCampeonCuadrangular(temporadaId)
+            };
+        }
+
+        [HttpPost]
+        public IActionResult CerrarTemporadaAC()
+        {
+            var temporada = _tempRepo.GetTemporadaActiva();
+            if (temporada == null) return Json(new { ok = false, msg = "No hay temporada activa" });
+            if (_tempRepo.GetFormatoTemporadaActiva() != FormatoTemporada.AperturaClausura)
+                return Json(new { ok = false, msg = "Esta temporada no tiene formato Apertura y Clausura." });
+            if (!_tempRepo.AmbosTorneosFinalizados(temporada.Id))
+                return Json(new { ok = false, msg = "Primero hay que cerrar el Apertura y el Clausura." });
+            if (!_tempRepo.ExisteCuadrangular(temporada.Id))
+                return Json(new { ok = false, msg = "Falta armar y jugar el cuadrangular." });
+            if (_tempRepo.PrimeraCActiva())
+                return Json(new { ok = false, msg = "La Primera C todavía no está soportada en el formato Apertura y Clausura." });
+
+            var c = ArmarCierreAC(temporada.Id);
+            if (c.CampeonCuadrangular <= 0)
+                return Json(new { ok = false, msg = "Falta jugar la final del cuadrangular." });
+            if (c.CampeonAnual <= 0)
+                return Json(new { ok = false, msg = "La tabla anual está vacía." });
+
+            int clausuraId = _tempRepo.GetTorneoId("clausura") ?? 0;
+            if (clausuraId <= 0) return Json(new { ok = false, msg = "No se encontró el Clausura." });
+            var (ok, msg) = _tempRepo.FinalizarTemporadaAC(temporada.Id, c.TablaPrimera, clausuraId,
+                c.CampeonAnual, c.CampeonCopa, c.CampeonCuadrangular);
+            return Json(new { ok, msg });
+        }
+
         // ── FINALIZAR TEMPORADA ─────────────────────────
         [HttpPost]
         public IActionResult FinalizarTemporada([FromBody] FinalizarTemporadaDto? dto)
@@ -234,7 +294,7 @@ namespace TorneoAmigos.Controllers
             var temporada = _tempRepo.GetTemporadaActiva();
             if (temporada == null) return Json(new { ok = false, msg = "No hay temporada activa" });
             if (_tempRepo.GetFormatoTemporadaActiva() != FormatoTemporada.Clasico)
-                return Json(new { ok = false, msg = "Esta temporada es Apertura y Clausura: se cierra por torneo. El cierre final llega en una fase posterior." });
+                return Json(new { ok = false, msg = "Esta temporada es Apertura y Clausura: se cierra por torneo y despues con el boton de cierre final." });
 
             // Usar borrador guardado, con fallback al DTO por compatibilidad
             var cierre = _tempRepo.GetCierre(temporada.Id);

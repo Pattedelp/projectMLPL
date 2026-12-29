@@ -487,21 +487,42 @@ namespace TorneoAmigos.Data
             var idsPrimera = new HashSet<int>(equiposPrimera.Select(e => e.Id));
 
             // Se acumula sobre todos los que jugaron (incluidos los que bajaron) y recien al final se los saca
-            var jugaron = new HashSet<int>(
-                partidos.SelectMany(p => new[] { p.EquipoLocalId, p.EquipoVisitanteId }).Where(id => id > 0));
-            var todos = equiposPrimera
-                .Concat(GetEquiposByDivisionIncluyendoInactivos(2))
-                .Where(e => jugaron.Contains(e.Id))
-                .GroupBy(e => e.Id).Select(g => g.First())
+            var tabla = AcumularTabla(partidos, equiposPrimera.Concat(GetEquiposByDivisionIncluyendoInactivos(2)));
+
+            // Quien ya no esta en Primera sale de la tabla anual
+            tabla.RemoveAll(t => !idsPrimera.Contains(t.EquipoId));
+
+            var ordenada = tabla
+                .OrderByDescending(t => t.Puntos)
+                .ThenBy(t => t.GolesEnContra)          // desempate pedido: menos goles en contra
+                .ThenByDescending(t => t.DiferenciaGoles)
+                .ThenByDescending(t => t.GolesAFavor)
+                .ThenBy(t => t.NombreEquipo)
                 .ToList();
 
-            var tabla = todos.Select(e => new PosicionViewModel
+            for (int i = 0; i < ordenada.Count; i++)
             {
-                EquipoId       = e.Id,
-                NombreEquipo   = e.Nombre,
-                FlagCode       = e.FlagCode,
-                ColorPrincipal = e.ColorPrincipal
-            }).ToList();
+                ordenada[i].Posicion = i + 1;
+                ordenada[i].Zona = i == 0 ? "campeon" : "";
+            }
+            return ordenada;
+        }
+
+        /// <summary>Suma puntos y goles de una lista de partidos jugados (mismas reglas que las tablas).</summary>
+        private static List<PosicionViewModel> AcumularTabla(List<Partido> partidos, IEnumerable<Equipo> equipos)
+        {
+            var jugaron = new HashSet<int>(
+                partidos.SelectMany(p => new[] { p.EquipoLocalId, p.EquipoVisitanteId }).Where(id => id > 0));
+            var tabla = equipos
+                .Where(e => jugaron.Contains(e.Id))
+                .GroupBy(e => e.Id).Select(g => g.First())
+                .Select(e => new PosicionViewModel
+                {
+                    EquipoId       = e.Id,
+                    NombreEquipo   = e.Nombre,
+                    FlagCode       = e.FlagCode,
+                    ColorPrincipal = e.ColorPrincipal
+                }).ToList();
 
             foreach (var p in partidos)
             {
@@ -530,24 +551,7 @@ namespace TorneoAmigos.Data
                     vis.Ganados++; loc.Perdidos++;
                 }
             }
-
-            // Quien ya no esta en Primera sale de la tabla anual
-            tabla.RemoveAll(t => !idsPrimera.Contains(t.EquipoId));
-
-            var ordenada = tabla
-                .OrderByDescending(t => t.Puntos)
-                .ThenBy(t => t.GolesEnContra)          // desempate pedido: menos goles en contra
-                .ThenByDescending(t => t.DiferenciaGoles)
-                .ThenByDescending(t => t.GolesAFavor)
-                .ThenBy(t => t.NombreEquipo)
-                .ToList();
-
-            for (int i = 0; i < ordenada.Count; i++)
-            {
-                ordenada[i].Posicion = i + 1;
-                ordenada[i].Zona = i == 0 ? "campeon" : "";
-            }
-            return ordenada;
+            return tabla;
         }
 
         // ── FIXTURE ────────────────────────────

@@ -47,7 +47,7 @@ namespace TorneoAmigos.Data
                 FROM temporada_resultados tr
                 INNER JOIN equipos e ON tr.equipo_id = e.id
                 INNER JOIN divisiones d ON tr.division_id = d.id
-                WHERE tr.temporada_id = @T
+                WHERE tr.temporada_id = @T AND tr.torneo_id IS NULL
                 ORDER BY tr.division_id, tr.posicion";
 
             using var conn = GetConnection();
@@ -830,7 +830,8 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
                 var idsAsc = new HashSet<int>(ascensos.Where(i => i > 0));
                 if (ascensoPromoId > 0) idsAsc.Add(ascensoPromoId);
                 GuardarResultadosTorneo(conn, tx, temporadaId, torneo.Id, 1, tablaPrimera, campeonPrimeraId, idsDesc, new HashSet<int>());
-                GuardarResultadosTorneo(conn, tx, temporadaId, torneo.Id, 2, tablaB, 0, new HashSet<int>(), idsAsc);
+                int campeonBTorneoId = tablaB.Count > 0 ? tablaB[0].EquipoId : 0;
+                GuardarResultadosTorneo(conn, tx, temporadaId, torneo.Id, 2, tablaB, campeonBTorneoId, new HashSet<int>(), idsAsc);
 
                 // 4) Movimientos entre divisiones
                 foreach (var id in idsDesc)
@@ -851,6 +852,19 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
                     cmdTit.Parameters.AddWithValue("@TId",  temporadaId);
                     cmdTit.Parameters.AddWithValue("@TNom", temporadaNombre);
                     cmdTit.ExecuteNonQuery();
+                }
+
+                // 5b) Campeon de la B de este torneo (la B tiene un campeon por torneo)
+                if (campeonBTorneoId > 0)
+                {
+                    using var cmdTitB = new NpgsqlCommand(@"
+                        INSERT INTO palmares (equipo_id, nombre_equipo, tipo_titulo, nombre_titulo, temporada_id, temporada_nombre)
+                        VALUES (@E, (SELECT nombre FROM equipos WHERE id = @E), 'campeon_primera_b', @N, @TId, @TNom)", conn, tx);
+                    cmdTitB.Parameters.AddWithValue("@E",    campeonBTorneoId);
+                    cmdTitB.Parameters.AddWithValue("@N",    "Campeón Primera Nacional " + (torneo.Tipo == "apertura" ? "Apertura" : "Clausura"));
+                    cmdTitB.Parameters.AddWithValue("@TId",  temporadaId);
+                    cmdTitB.Parameters.AddWithValue("@TNom", temporadaNombre);
+                    cmdTitB.ExecuteNonQuery();
                 }
 
                 // 6) Cerrar el torneo y, si era el Apertura, abrir el Clausura con su fixture
@@ -891,7 +905,7 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
         }
 
         private void GuardarResultadosTorneo(NpgsqlConnection conn, NpgsqlTransaction tx,
-            int temporadaId, int torneoId, int divisionId, List<PosicionViewModel> tabla,
+            int temporadaId, int? torneoId, int divisionId, List<PosicionViewModel> tabla,
             int campeonId, HashSet<int> descendidos, HashSet<int> ascendidos)
         {
             for (int i = 0; i < tabla.Count; i++)
@@ -904,7 +918,7 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
                          campeon, ascendio, descendio)
                     VALUES (@T, @Tor, @E, @D, @Pos, @Pts, @PJ, @G, @P, @GF, @GC, @Camp, @Asc, @Des)", conn, tx);
                 cmd.Parameters.AddWithValue("@T",    temporadaId);
-                cmd.Parameters.AddWithValue("@Tor",  torneoId);
+                cmd.Parameters.AddWithValue("@Tor",  (object?)torneoId ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("@E",    f.EquipoId);
                 cmd.Parameters.AddWithValue("@D",    divisionId);
                 cmd.Parameters.AddWithValue("@Pos",  f.Posicion);
@@ -1610,6 +1624,156 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
             catch (Exception ex) { tx.Rollback(); throw new Exception("Error sorteando el cuadrangular: " + ex.Message); }
         }
 
+        /// <summary>Id del torneo ('apertura' o 'clausura') de la temporada activa, o null.</summary>
+        public int? GetTorneoId(string tipo)
+        {
+            try
+            {
+                using var conn = GetConnection();
+                using var cmd = new NpgsqlCommand(@"
+                    SELECT id FROM torneos WHERE tipo = @Tipo
+                      AND temporada_id = (SELECT id FROM temporadas WHERE activa = true ORDER BY id DESC FETCH FIRST 1 ROW ONLY)
+                    FETCH FIRST 1 ROW ONLY", conn);
+                cmd.Parameters.AddWithValue("@Tipo", tipo);
+                conn.Open();
+                var r = cmd.ExecuteScalar();
+                return r == null || r is DBNull ? null : Convert.ToInt32(r);
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Ganador de la final del cuadrangular, o 0 si todavia no se jugo.</summary>
+        public int GetCampeonCuadrangular(int temporadaId)
+        {
+            using var conn = GetConnection();
+            using var cmd = new NpgsqlCommand(@"
+                SELECT CASE WHEN cp.goles_local > cp.goles_visitante THEN cp.equipo_local_id ELSE cp.equipo_visitante_id END
+                FROM copa_partidos cp
+                JOIN copas c ON cp.copa_id = c.id
+                JOIN copa_rondas cr ON cp.ronda_id = cr.id
+                WHERE c.temporada_id = @T AND c.tipo = 'cuadrangular' AND cr.nombre = 'Final' AND cp.jugado = true
+                FETCH FIRST 1 ROW ONLY", conn);
+            cmd.Parameters.AddWithValue("@T", temporadaId);
+            conn.Open();
+            var r = cmd.ExecuteScalar();
+            return r == null || r is DBNull ? 0 : Convert.ToInt32(r);
+        }
+
+        /// <summary>
+        /// Cierre final de una temporada Apertura/Clausura. Los torneos ya movieron a los equipos,
+        /// asi que aca se guardan las tablas anuales, se pasan las copas al historial, se entregan los
+        /// titulos (anual, B, Copa y cuadrangular) y se marca la temporada como finalizada.
+        /// Una sola transaccion: si algo falla no queda nada a medias.
+        /// </summary>
+        public (bool ok, string msg) FinalizarTemporadaAC(int temporadaId,
+            List<PosicionViewModel> anualPrimera, int clausuraTorneoId,
+            int campeonAnualId, int campeonCopaId, int campeonCuadrangularId)
+        {
+            using var conn = GetConnection();
+            conn.Open();
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                string temporadaNombre;
+                using (var cmdNom = new NpgsqlCommand("SELECT nombre FROM temporadas WHERE id = @Id", conn, tx))
+                {
+                    cmdNom.Parameters.AddWithValue("@Id", temporadaId);
+                    temporadaNombre = (cmdNom.ExecuteScalar() as string) ?? $"Temporada {temporadaId}";
+                }
+
+                // Historial de Copa, Supercopa (si hubo) y cuadrangular
+                using (var cmdCopas = new NpgsqlCommand(@"
+                    INSERT INTO enfrentamientos_historicos
+                        (equipo_local_id, equipo_visitante_id, goles_local, goles_visitante, torneo, temporada_nombre, division_id)
+                    SELECT cp.equipo_local_id, cp.equipo_visitante_id, cp.goles_local, cp.goles_visitante,
+                           CASE c.tipo
+                               WHEN 'copa_argentina' THEN 'Copa Argentina - ' || cr.nombre
+                               WHEN 'cuadrangular'   THEN 'Cuadrangular - ' || cr.nombre
+                               ELSE 'Supercopa Argentina - ' || cr.nombre
+                           END,
+                           @TNom, 0
+                    FROM copa_partidos cp
+                    JOIN copas c ON cp.copa_id = c.id
+                    JOIN copa_rondas cr ON cp.ronda_id = cr.id
+                    WHERE c.temporada_id = @T AND cp.jugado = true
+                      AND cp.equipo_local_id IS NOT NULL AND cp.equipo_visitante_id IS NOT NULL", conn, tx))
+                {
+                    cmdCopas.Parameters.AddWithValue("@T", temporadaId);
+                    cmdCopas.Parameters.AddWithValue("@TNom", temporadaNombre);
+                    cmdCopas.ExecuteNonQuery();
+                }
+
+                // Tablas anuales (fila con torneo_id NULL: es la que lee el historial)
+                var descendidos = new HashSet<int>();
+                using (var cmdD = new NpgsqlCommand(
+                    "SELECT equipo_id FROM temporada_resultados WHERE temporada_id = @T AND division_id = 1 AND descendio = true", conn, tx))
+                {
+                    cmdD.Parameters.AddWithValue("@T", temporadaId);
+                    using var rd = cmdD.ExecuteReader();
+                    while (rd.Read()) descendidos.Add(rd.GetInt32(0));
+                }
+                GuardarResultadosTorneo(conn, tx, temporadaId, null, 1, anualPrimera, campeonAnualId, descendidos, new HashSet<int>());
+
+                // La B no tiene tabla anual (y sus campeones se dieron al cerrar cada torneo).
+                // Para el historial se copia la tabla de la B del Clausura, la ultima.
+                using (var cmdCopiaB = new NpgsqlCommand(@"
+                    INSERT INTO temporada_resultados
+                        (temporada_id, torneo_id, equipo_id, division_id, posicion, puntos,
+                         partidos_jugados, ganados, perdidos, goles_favor, goles_contra,
+                         campeon, ascendio, descendio)
+                    SELECT temporada_id, NULL, equipo_id, division_id, posicion, puntos,
+                           partidos_jugados, ganados, perdidos, goles_favor, goles_contra,
+                           (posicion = 1), ascendio, descendio
+                    FROM temporada_resultados
+                    WHERE temporada_id = @T AND torneo_id = @Tor AND division_id = 2", conn, tx))
+                {
+                    cmdCopiaB.Parameters.AddWithValue("@T", temporadaId);
+                    cmdCopiaB.Parameters.AddWithValue("@Tor", clausuraTorneoId);
+                    cmdCopiaB.ExecuteNonQuery();
+                }
+
+                // Titulos
+                void Titulo(int equipoId, string tipo, string nombre)
+                {
+                    if (equipoId <= 0) return;
+                    using var cmdT = new NpgsqlCommand(@"
+                        INSERT INTO palmares (equipo_id, nombre_equipo, tipo_titulo, nombre_titulo, temporada_id, temporada_nombre)
+                        VALUES (@E, (SELECT nombre FROM equipos WHERE id = @E), @T, @N, @TId, @TNom)", conn, tx);
+                    cmdT.Parameters.AddWithValue("@E", equipoId);
+                    cmdT.Parameters.AddWithValue("@T", tipo);
+                    cmdT.Parameters.AddWithValue("@N", nombre);
+                    cmdT.Parameters.AddWithValue("@TId", temporadaId);
+                    cmdT.Parameters.AddWithValue("@TNom", temporadaNombre);
+                    cmdT.ExecuteNonQuery();
+                }
+                Titulo(campeonAnualId,        "campeon_anual",        "Campeón Anual");
+                Titulo(campeonCopaId,         "campeon_copa",         "Campeón Copa Argentina");
+                Titulo(campeonCuadrangularId, "campeon_cuadrangular", "Campeón Cuadrangular");
+
+                // Cerrar copas y temporada
+                using (var cmdC = new NpgsqlCommand(
+                    "UPDATE copas SET finalizada = true WHERE temporada_id = @T AND finalizada = false", conn, tx))
+                {
+                    cmdC.Parameters.AddWithValue("@T", temporadaId);
+                    cmdC.ExecuteNonQuery();
+                }
+                using (var cmdF = new NpgsqlCommand(
+                    "UPDATE temporadas SET finalizada = true, activa = false, fecha_fin = NOW() WHERE id = @Id", conn, tx))
+                {
+                    cmdF.Parameters.AddWithValue("@Id", temporadaId);
+                    cmdF.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+                return (true, "Temporada finalizada.");
+            }
+            catch (Exception ex)
+            {
+                tx.Rollback();
+                return (false, "Error finalizando la temporada: " + ex.Message);
+            }
+        }
+
         public string? GetTipoCopaDePartido(int copaPartidoId)
         {
             using var conn = GetConnection();
@@ -2154,6 +2318,7 @@ if (esFP0 || esFP1)
                     FROM temporada_resultados tr
                     WHERE tr.temporada_id = ANY(@Temps)
                       AND tr.division_id = 1
+                      AND tr.torneo_id IS NULL
 
                     UNION ALL
 
@@ -2164,13 +2329,16 @@ if (esFP0 || esFP1)
                         CASE p.tipo_titulo
                             WHEN 'campeon_copa'      THEN 25
                             WHEN 'campeon_supercopa' THEN 20
+                            WHEN 'campeon_cuadrangular' THEN 20
+                            WHEN 'campeon_apertura' THEN 10
+                            WHEN 'campeon_clausura' THEN 10
                             WHEN 'campeon_primera_b' THEN 5
                             ELSE 0
                         END as pts_posicion
                     FROM palmares p
                     WHERE p.temporada_id = ANY(@Temps)
                       AND p.equipo_id IS NOT NULL
-                      AND p.tipo_titulo IN ('campeon_copa','campeon_supercopa')
+                      AND p.tipo_titulo IN ('campeon_copa','campeon_supercopa','campeon_cuadrangular','campeon_apertura','campeon_clausura')
                 )
                 SELECT
                     e.id,

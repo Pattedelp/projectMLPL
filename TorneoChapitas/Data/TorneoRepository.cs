@@ -329,8 +329,8 @@ namespace TorneoAmigos.Data
         // ── TABLA DE POSICIONES ─────────────────
         public List<PosicionViewModel> GetTablaPosiciones(int divisionId, int? torneoId = null)
         {
-            // En una temporada Apertura/Clausura, Primera muestra por defecto el torneo en juego
-            if (torneoId == null && divisionId == 1)
+            // En una temporada Apertura/Clausura, Primera y la B muestran por defecto el torneo en juego
+            if (torneoId == null && (divisionId == 1 || divisionId == 2))
                 torneoId = _tempRepo?.GetTorneoActivoId();
             var partidos = GetPartidosJugados(divisionId, torneoId);
             var equipos  = GetEquiposByDivision(divisionId);
@@ -477,7 +477,7 @@ namespace TorneoAmigos.Data
         // ── FIXTURE ────────────────────────────
         public List<GrupoFecha> GetFixture(int divisionId)
         {
-            int? torneoId = divisionId == 1 ? _tempRepo?.GetTorneoActivoId() : null;
+            int? torneoId = (divisionId == 1 || divisionId == 2) ? _tempRepo?.GetTorneoActivoId() : null;
             var partidos = GetTodosLosPartidos(divisionId, torneoId);
             var fechas   = GetFechasByDivision(divisionId, torneoId);
             return fechas.Select(f => new GrupoFecha

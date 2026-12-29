@@ -656,7 +656,7 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
 
                 // Generar fixture
                 GenerarFixture(conn, tx, 1, equiposPrimera, false, aperturaId);
-                GenerarFixture(conn, tx, 2, equiposB);
+                GenerarFixture(conn, tx, 2, equiposB, false, aperturaId);
                 // Primera C: usar lista pasada o buscar los de división 3
                 if (idsC.Any())
                    GenerarFixture(conn, tx, 3, idsC, PrimeraCIdaVuelta());

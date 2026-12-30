@@ -949,10 +949,13 @@ using (var cmdMigrarCopas = new NpgsqlCommand(@"
             var equiposB       = GetEquiposIdsByDivision(2, conn);
             var equiposC       = GetEquiposIdsByDivision(3, conn);
 
+            // En Apertura/Clausura el fixture pertenece al torneo en juego; en clasico es null y no cambia nada
+            int? torneoActivoId = GetTorneoActivoId();
+
             using var tx = conn.BeginTransaction();
             BorrarFixture(conn, tx);
-            if (equiposPrimera.Any()) GenerarFixture(conn, tx, 1, equiposPrimera);
-            if (equiposB.Any())       GenerarFixture(conn, tx, 2, equiposB);
+            if (equiposPrimera.Any()) GenerarFixture(conn, tx, 1, equiposPrimera, false, torneoActivoId);
+            if (equiposB.Any())       GenerarFixture(conn, tx, 2, equiposB, false, torneoActivoId);
             if (equiposC.Any())       GenerarFixture(conn, tx, 3, equiposC, PrimeraCIdaVuelta());
             tx.Commit();
             return true;
